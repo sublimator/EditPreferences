@@ -60,77 +60,65 @@ def col_val(val, end, pend):
 
 #################################### SANITY ####################################
 
-def json_filter(text):
-    i=0
-    n=len(text)
-
+def _json_tokens(text):
+    i = 0
+    n = len(text)
     while i < n:
         c = text[i]
-        i+=1
-
+        i += 1
         if c == '"':
-            yield c
-
+            # Keep quoted strings intact, including escaped quotes.
+            start = i - 1
             while i < n:
                 c = text[i]
                 i += 1
-
-                if c == "\\":
-                    yield c
-                    if i < n:
-                        yield text[i]
-                        i+=1
+                if c == '\\':
+                    i += 1
                 elif c == '"':
-                    yield c
                     break
-                else:
-                    yield c
-
+            yield text[start:i]
         elif c == '/':
-            try:
-                next_char = text[i]
-            except IndexError:
-                yield c # Let the proper json parser blow up with error report
-                continue
-
-            token = c+next_char
-
+            token = text[i-1:i+1]
             if token == "//":
-                i-=1
-                while i < n and text[i] != '\n':
+                i -= 1
+                while i < n and text[i] not in '\r\n':
                     yield ' '
-                    i+=1
-                yield '\n'
-                i+=1
+                    i += 1
             elif token == "/*":
-                i-=1
-                while i < n and not (text[i] == '*' and text[i+1] == '/'):
-                    yield ' '
-                    i+=1
-                yield '  '
-                i+=1
-        elif c == ',':
-            buf = [c]
-
-            while i < n:
-                c=text[i]
-                buf.append(c)
-                i+=1
-
-                if c.isspace():
-                    continue
-                elif c in ']}':
-                    buf[0] = ' '
-                    break
-                else:
-                    buf.pop()
-                    i-=1
-                    break
-
-            for c in buf:
+                end = text.find('*/', i + 1)
+                if end < 0:
+                    raise ValueError("Unterminated block comment")
+                for ch in text[i-1:end+2]:
+                    yield ch if ch in '\r\n' else ' '
+                i = end + 2
+            else:
                 yield c
         else:
             yield c
+
+
+def json_filter(text):
+    # Look past comments as well as whitespace when checking for a trailing
+    # comma. Keep strings intact so a literal ",}" is never rewritten.
+    pending = []
+    for token in _json_tokens(text):
+        if pending:
+            if token.isspace():
+                pending.append(token)
+                continue
+            if token in (']', '}'):
+                pending[0] = ' '
+            yield ''.join(pending)
+            pending = []
+
+        if token == ',':
+            pending.append(token)
+        else:
+            yield token
+
+    if pending:
+        yield ''.join(pending)
+
 
 def sanitize_json(text):
     sanitized = ''.join(json_filter(text))
